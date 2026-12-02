@@ -1,10 +1,11 @@
 # Build stage
 FROM node:26.13.1-alpine AS build
 WORKDIR /app
-COPY package.json pnpm-lock.yaml ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN npm install --global "$(node -p "require('./package.json').packageManager")"
 RUN pnpm install --frozen-lockfile
 COPY . .
+ARG NEXT_PUBLIC_API_URL=http://localhost:8000
 RUN pnpm build
 
 EXPOSE 3000

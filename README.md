@@ -89,8 +89,10 @@ To run all services in Docker instead, initialize the database before starting t
 ```bash
 docker compose up -d --wait db
 docker compose run --build --rm backend uv run alembic upgrade head
-docker compose up --build
+docker compose --env-file ./frontend/.env up --build
 ```
+
+Set `NEXT_PUBLIC_API_URL` in `frontend/.env` to the API URL reachable from the user's browser. The Compose command above passes it into the Next.js build and defaults to `http://localhost:8000` when unset. Rebuild the frontend image after changing the URL.
 
 The containerized backend connects to `db:5432`; the locally running backend uses `127.0.0.1:5433`. Database data persists in the `meal_maker_postgres_data` Docker volume. Stop only the database with `docker compose stop db` and start it again with `docker compose up -d --wait db`. `docker compose down` also preserves the data; adding `-v` deletes it.
 
