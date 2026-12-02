@@ -234,6 +234,19 @@ def test_suggestions_keep_each_local_and_external_match_once(client, db_session,
     assert recipes[0]["id"] == local.id
 
 
+def test_guest_recipe_list_includes_ingredients_for_fridge_matching(client, db_session, test_user):
+    recipe = _create_recipe_with_ingredients(db_session, test_user, ["Onion"])
+    ingredient = recipe.recipe_ingredients[0].ingredient
+
+    response = client.get("/recipes/")
+    assert response.status_code == 200
+    summary = next(item for item in response.json() if item["id"] == recipe.id)
+    listed = summary["recipe_ingredients"][0]["ingredient"]
+    assert (listed["id"], listed["name"], listed["aliases"]) == (
+        ingredient.id, ingredient.name, ingredient.aliases
+    )
+
+
 def test_get_recipes(client, test_recipe):
     response = client.get("/recipes/")
 

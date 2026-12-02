@@ -28,7 +28,7 @@ def health_check():
     return {"status": "ok"}
 
 # Recipe Endpoints
-@router.get("/recipes/", response_model=List[schemas.Recipe])
+@router.get("/recipes/", response_model=List[schemas.RecipeListItem])
 def get_recipes(
     ingredients: Optional[str] = Query(None, description="Require all comma-separated ingredient names"),
     ingredient_ids: Optional[List[int]] = Query(None, description="Require all selected ingredient IDs"),

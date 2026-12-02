@@ -62,6 +62,9 @@ class Recipe(RecipeBase):
 
     model_config = ConfigDict(from_attributes=True)
 
+class RecipeListItem(Recipe):
+    recipe_ingredients: List[RecipeIngredient]
+
 class RecipeDetail(RecipeBase):
     id: int
     instructions: Optional[str] = None

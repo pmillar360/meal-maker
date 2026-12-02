@@ -24,23 +24,37 @@ test('a guest can enter an on-hand ingredient and get matching recipes', async (
 
   const ingredientSearch = page.getByPlaceholder('Try eggs, spinach, onion...');
   await ingredientSearch.fill('Tomato');
+  const suggestions = page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/recipes/suggestions/' && response.request().method() === 'GET'
+  );
   await page.getByText('Tomato', { exact: true }).click();
+  const response = await suggestions;
+  expect(new URL(response.url()).searchParams.get('count')).toBe('9');
+  expect(await response.json()).toHaveLength(9);
+  const matches = page.locator('section').filter({ has: page.getByRole('heading', { name: 'What Can I Cook Right Now?' }) });
+  await expect(matches.locator('a[href^="/recipes/"]')).toHaveCount(9);
 
   await expect(page.getByRole('button', { name: 'Tomato ×' })).toBeVisible();
-  await expect(recipeCards(page).filter({ hasText: 'Tomato Pasta' })).toBeVisible();
+  await expect(matches.getByRole('link').filter({ hasText: 'Tomato Pasta' })).toBeVisible();
   await expect(page.getByText('1/2 ingredients available').first()).toBeVisible();
   await expect
     .poll(() => page.evaluate(() => localStorage.getItem('meal-maker-local-fridge-items')))
     .toContain('Tomato');
+
+  await page.goto('/recipes');
+  await expect(recipeCards(page).filter({ hasText: 'Apple Snack' })).toBeVisible();
+  await page.getByLabel('Apply fridge ingredients').check();
+  await expect(recipeCards(page).filter({ hasText: 'Tomato Pasta' })).toBeVisible();
+  await expect(recipeCards(page).filter({ hasText: 'Apple Snack' })).toHaveCount(0);
 });
 
 test('recipes can be filtered by ingredient, meal type, and diet', async ({ page }) => {
   await page.goto('/recipes');
-  await expect(recipeCards(page)).toHaveCount(8);
+  await expect(recipeCards(page)).toHaveCount(13);
 
   const ingredientFilter = page.getByText('Ingredients:', { exact: true }).locator('..');
   await chooseAutocompleteOption(page, ingredientFilter, 'Tomato');
-  await expect(recipeCards(page)).toHaveCount(5);
+  await expect(recipeCards(page)).toHaveCount(10);
   await expect(recipeCards(page).filter({ hasText: 'Apple Snack' })).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Clear Filters' }).click();

@@ -3,7 +3,7 @@ from typing import List, Optional
 from fastapi import HTTPException
 from requests.exceptions import RequestException
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app import models
 from crud.recipe_import import save_import, spoonacular_recipe, ImportedRecipe
@@ -99,7 +99,9 @@ def get_recipes(
     ingredient_ids: Optional[List[int]] = None,
 ):
     """Get recipes with optional filtering"""
-    query = db.query(models.Recipe)
+    query = db.query(models.Recipe).options(
+        selectinload(models.Recipe.recipe_ingredients).joinedload(models.RecipeIngredient.ingredient)
+    )
     
     # Apply meal type filter
     if meal_types:
