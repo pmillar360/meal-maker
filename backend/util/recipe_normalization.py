@@ -5,6 +5,9 @@ from html.parser import HTMLParser
 
 from util.ingredient_names_v1 import ingredient_key, ingredient_aliases
 
+_NUMBER = r"(?:\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?)"
+LEADING_MEASURE = re.compile(rf"({_NUMBER}(?:\s*(?:-|\u2013|to)\s*{_NUMBER})?)(?:\s+(.+))?")
+
 
 class RecipeText(HTMLParser):
     def __init__(self):

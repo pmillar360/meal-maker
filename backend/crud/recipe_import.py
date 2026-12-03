@@ -1,5 +1,4 @@
 import datetime
-import re
 
 from pydantic import BaseModel, Field, HttpUrl, PositiveInt, field_validator
 from sqlalchemy import func, select
@@ -8,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app import models
 from app.schemas import InstructionSection
-from util.recipe_normalization import FACTORS, ingredient_key, instruction_sections, plain_text
+from util.recipe_normalization import FACTORS, LEADING_MEASURE, ingredient_key, instruction_sections, plain_text
 
 
 class IngredientLine(BaseModel):
@@ -27,10 +26,9 @@ def free_text_line(text):
     wording = plain_text(text)
     name, _, preparation = wording.partition(",")
     # Recognize a leading measure only when a separate ingredient name follows.
-    number = r"(?:\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?)"
-    match = re.fullmatch(rf"({number}(?:\s*(?:-|\u2013|to)\s*{number})?)\s+(.+)", name)
+    match = LEADING_MEASURE.fullmatch(name)
     quantity = unit = None
-    if match:
+    if match and match.group(2):
         quantity, name = match.groups()
         token, _, rest = name.partition(" ")
         if rest and token.casefold() in FACTORS.keys() | {"cup", "cups", "tbsp", "tsp", "tablespoon", "tablespoons", "teaspoon", "teaspoons"}:
