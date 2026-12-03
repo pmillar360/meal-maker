@@ -21,7 +21,7 @@ The current product plan includes the following core features:
 - Backend: FastAPI, SQLAlchemy, Alembic, and PostgreSQL
 - Local development fallback: SQLite can be used when a database URL is not configured
 - Production deployment: set `DATABASE_URL` to a Postgres connection string, such as the Neon database used by Render
-- Optional recipe integrations: Spoonacular or Edamam
+- Recipe sources include Spoonacular and TheMealDB.
 - Optional rapid auth and storage alternative: Firebase
 
 ## Project Structure
@@ -189,10 +189,20 @@ Use this checklist to finish and verify the MVP:
 4. Ensure the recipe detail page returns and displays ingredients, instructions, cooking time, and servings.
 5. Confirm shopping list create, update, and delete flows work from the UI through the API.
 6. Keep backend and frontend API contracts in sync as endpoints evolve.
-7. Optionally integrate Spoonacular or Edamam for more dynamic recipe content.
+7. Verify imported recipes appear in the local library.
 8. Test the application end to end and prepare deployment once MVP behavior is stable.
 
 This README is now the single maintained source of truth for project scope, setup, validation, and near-term priorities.
+
+## Import recipes from TheMealDB
+
+From `backend/`, after applying the database migrations, search by meal name and import the results into the configured database:
+
+```powershell
+uv run python -m util.themealdb "Arrabiata"
+```
+
+Running the command again refreshes the same TheMealDB records. Spoonacular recipes stay separate, and both sources share the ingredient catalog. Each recipe commits independently, so a failed batch can be rerun. The shared key `1` is for development and education. Set `THEMEALDB_API_KEY` to use your own key. See [TheMealDB access and bulk limits](https://www.themealdb.com/api.php).
 
 ## Notes
 
