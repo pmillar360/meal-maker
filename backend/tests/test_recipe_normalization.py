@@ -83,3 +83,29 @@ def test_plural_import_order_preserves_catalog_identity(db_session, first, secon
 @pytest.mark.parametrize("name", ["rolled oats", "hummus", "couscous", "asparagus", "onion powder"])
 def test_preserves_grocery_name(name):
     assert ingredient_key(name) == name
+
+
+def test_catalog_units_and_synonyms(db_session):
+    from crud.recipe_import import resolve_ingredient
+    line = free_text_line("2 cloves of garlic, minced")
+    assert (line.quantity, line.unit, line.name, line.preparation) == ("2", "cloves", "garlic", "minced")
+    assert line.original == "2 cloves of garlic, minced"
+    assert free_text_line("2 cloves of mystery fruit").name == "cloves of mystery fruit"
+    assert free_text_line("2 cherry tomatoes").name == "cherry tomatoes"
+    item = resolve_ingredient(db_session, "text", free_text_line("1 bunch spring onions"))
+    assert item.name == "green onion"
+    assert {"spring onions", "scallions", "green onion"} <= set(item.aliases)
+
+
+def test_spoonacular_shared_ids_do_not_collapse_foods(db_session):
+    from crud.recipe_import import resolve_ingredient, spoonacular_line
+    def imported(name):
+        return resolve_ingredient(db_session, "spoonacular", spoonacular_line({"id": 18069, "name": name}))
+    bread = imported("white bread")
+    assert imported("gluten free white sandwich bread").id != bread.id
+    assert imported("white bread").id == bread.id
+    assert spoonacular_line({"id": 18069, "nameClean": "white bread",
+                             "name": "gluten free white sandwich bread"}).name == "gluten free white sandwich bread"
+    assert spoonacular_line({"id": 11215}).name == "garlic"
+    line = spoonacular_line({"original": "2 cloves garlic, minced"})
+    assert (line.name, line.quantity, line.unit, line.preparation) == ("garlic", "2", "cloves", "minced")

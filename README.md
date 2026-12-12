@@ -194,6 +194,25 @@ Use this checklist to finish and verify the MVP:
 
 This README is now the single maintained source of truth for project scope, setup, validation, and near-term priorities.
 
+## How imported ingredients match
+
+Provider adapters build an `ImportedRecipe` with one `IngredientLine` per source line.
+Keep the original wording and pass quantities, units and preparation separately when available.
+Use `free_text_line` for unstructured lines. The importer keeps recipe IDs scoped to
+each provider while sharing ingredient lookup keys across recipes and fridges.
+
+The backend reads `backend/util/ingredients-with-possible-units.csv` on demand.
+It checks count units against the food and uses a unique Spoonacular name when
+only an ID is supplied. IDs with several distinct catalog names are resolved by
+name because even gluten-free and regular breads can share an ID. Unknown foods
+can still be imported. Possible units do not establish conversion ratios.
+
+Add reviewed English synonyms to `backend/util/ingredient_aliases.csv` as a
+canonical name followed by a semicolon and comma-separated aliases. Use singular
+forms where possible. An empty alias field preserves a grocery term such as
+`oats` during singularization. Restart the backend after edits. Changes to
+lookup keys apply to fresh imports and do not rewrite existing data.
+
 ## Import recipes from TheMealDB
 
 From `backend/`, after applying the database migrations, search by meal name and import the results into the configured database:

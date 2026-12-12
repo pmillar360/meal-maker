@@ -121,7 +121,7 @@ class Ingredient(Base):
 
     id = mapped_column(Integer, primary_key=True, index=True)
     name = mapped_column(String, index=True, unique=True)
-    lookup_key = mapped_column(String, nullable=False, unique=True)
+    lookup_key: Mapped[str] = mapped_column(String, nullable=False, unique=True)
 
     @property
     def aliases(self):

@@ -107,7 +107,7 @@ def add_missing_ingredients_to_shopping_list(
 
 @router.get("/recipes/featured/", response_model=List[schemas.RecipeDetail])
 def get_featured_recipes(
-    number: int = 3,
+    number: int = 9,
     db: Session = Depends(get_db),
 ):
     """Get a number of featured recipes"""

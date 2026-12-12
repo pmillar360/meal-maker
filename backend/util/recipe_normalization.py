@@ -3,7 +3,7 @@ import re
 from fractions import Fraction
 from html.parser import HTMLParser
 
-from util.ingredient_names_v1 import ingredient_key, ingredient_aliases
+from util.ingredient_catalog import ingredient_key, ingredient_aliases
 
 _NUMBER = r"(?:\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?)"
 LEADING_MEASURE = re.compile(rf"({_NUMBER}(?:\s*(?:-|\u2013|to)\s*{_NUMBER})?)(?:\s+(.+))?")

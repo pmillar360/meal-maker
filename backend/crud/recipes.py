@@ -1,6 +1,7 @@
 import datetime
 from typing import List, Optional
 from fastapi import HTTPException
+from pydantic import HttpUrl
 from requests.exceptions import RequestException
 from sqlalchemy import func
 from sqlalchemy.orm import Session, selectinload
@@ -134,56 +135,64 @@ def get_recipes(
     
     return query.offset(skip).limit(limit).all()
 
-def get_featured_recipes(db: Session, number: int):
-    """Get a set number of \"random\" recipes from the database or Spoonacular API"""
-
-    twenty_four_hours_ago = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=24)
-    featured_recipes = (
-        db.query(models.Recipe)
-        .filter(models.Recipe.is_featured == True, models.Recipe.last_updated >= twenty_four_hours_ago)
-        .limit(number)
-        .all()
-    )
-
-    if featured_recipes:
-        return featured_recipes # The recipes for the day are cached
-    
+def _has_image(url):
+    if not url:
+        return False
     try:
-        random_recipes_result = get_random_recipes(number) # Make API request for random recipes
+        HttpUrl(url)
+    except ValueError:
+        return False
+    return True
 
-        if not random_recipes_result["recipes"]:
-            return featured_recipes[:number] # If no recipes found then return old ones
 
-        featured_recipes = (
-            db.query(models.Recipe)
-            .filter(models.Recipe.is_featured == True)
-            .all()
-        )
-
-        for recipe in featured_recipes: # Don't feature old recipes
+def get_featured_recipes(db: Session, number: int):
+    """Keep fresh public picks and fill vacancies from Spoonacular, then local recipes."""
+    cutoff = datetime.datetime.now() - datetime.timedelta(hours=24)
+    public = db.query(models.Recipe).filter(models.Recipe.user_id.is_(None))
+    featured = {}
+    for recipe in public.filter_by(is_featured=True).order_by(models.Recipe.id):
+        if recipe.last_updated >= cutoff and _has_image(recipe.image_url):
+            featured[recipe.id] = recipe
+        else:
             recipe.is_featured = False
 
-        cached_recipes = []
+    if db.dirty:
+        db.commit()
+    if len(featured) >= number:
+        return list(featured.values())[:number]
 
-        for recipe in random_recipes_result["recipes"]:
-            try:
-                cached_recipe = create_local_recipe_from_spoonacular(db, recipe, True) # Recipe will be added or updated in the DB
-                cached_recipes.append(cached_recipe)
-            except Exception as e:
-                print(f"Error caching recipe: {e}")
+    try:
+        candidates = get_random_recipes(number - len(featured)).get("recipes") or []
+    except (RequestException, ValueError) as exc:
+        log(f"Error fetching featured recipes: {type(exc).__name__}", level=30)
+        candidates = []
+
+    for data in candidates:
+        try:
+            imported = spoonacular_recipe(data)
+            if not imported.image_url:
                 continue
+            recipe = save_import(db, imported, featured=True)
+        except Exception as exc:
+            db.rollback()
+            log(f"Error caching featured recipe: {type(exc).__name__}", level=30)
+            continue
+        if recipe.user_id is None:
+            featured[recipe.id] = recipe
+        if len(featured) == number:
+            break
 
-        return cached_recipes
-    
-    except Exception as e:
-        log(f"Error fetching featured recipes: {type(e).__name__}", level=30)
+    if len(featured) < number:
+        local = public.filter_by(is_featured=False).filter(models.Recipe.image_url.isnot(None))
+        for recipe in local.order_by(func.random()).yield_per(20):
+            if _has_image(recipe.image_url):
+                recipe.is_featured = True
+                featured[recipe.id] = recipe
+                if len(featured) == number:
+                    break
+        db.commit()
 
-        return (
-            db.query(models.Recipe)
-            .filter(models.Recipe.is_featured == True)
-            .limit(number)
-            .all()
-        )
+    return list(featured.values())
 
 # TODO Check for duplicates when searching external recipes?
 def get_recipe_suggestions_by_ingredients(db: Session, ingredient_names: List[str], number: int = 10, fetchExternal: bool = False, ingredient_ids: Optional[List[int]] = None):

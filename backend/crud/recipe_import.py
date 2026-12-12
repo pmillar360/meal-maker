@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app import models
 from app.schemas import InstructionSection
+from util.ingredient_catalog import accepts_unit, spoonacular_names
 from util.recipe_normalization import FACTORS, LEADING_MEASURE, ingredient_key, instruction_sections, plain_text
 
 
@@ -31,7 +32,9 @@ def free_text_line(text):
     if match and match.group(2):
         quantity, name = match.groups()
         token, _, rest = name.partition(" ")
-        if rest and token.casefold() in FACTORS.keys() | {"cup", "cups", "tbsp", "tsp", "tablespoon", "tablespoons", "teaspoon", "teaspoons"}:
+        rest = rest.removeprefix("of ")
+        standard = FACTORS.keys() | {"cup", "cups", "tbsp", "tsp", "tablespoon", "tablespoons", "teaspoon", "teaspoons"}
+        if rest and (token.casefold() in standard or accepts_unit(rest, token.casefold())):
             unit, name = token, rest
     return IngredientLine(name=name.strip() or wording, original=text, preparation=preparation.strip() or None,
                           quantity=quantity, unit=unit)
@@ -58,15 +61,28 @@ class ImportedRecipe(BaseModel):
 
 
 def spoonacular_line(data):
+    external_id = str(data["id"]) if data.get("id") is not None else None
+    names = spoonacular_names(external_id) if external_id else set()
+    raw_name = plain_text(data.get("name"))
+    name = plain_text(data.get("nameClean")) or raw_name
+    if len(names) > 1 and ingredient_key(raw_name) in names:
+        name = raw_name
+    parsed = free_text_line(data["original"]) if not name and data.get("original") else None
+    if parsed:
+        name = parsed.name
+    elif not name and len(names) == 1:
+        name = next(iter(names))
     metric = (data.get("measures") or {}).get("metric") or {}
     metric_unit = metric.get("unitShort") or ""
     use_metric = metric_unit.lower() in {"mg", "g", "kg", "ml", "l"} and metric.get("amount") is not None
     return IngredientLine(
-        name=plain_text(data.get("nameClean") or data.get("name") or data.get("original")),
-        original=data.get("original"), preparation=", ".join(data.get("meta") or []) or None,
-        external_id=str(data["id"]) if data.get("id") is not None else None,
-        category=data.get("aisle"), unit=data.get("unit"),
-        quantity=str(data["amount"]) if data.get("amount") is not None else None,
+        name=name,
+        original=data.get("original") or raw_name or name,
+        preparation=", ".join(data.get("meta") or []) or (parsed.preparation if parsed else None),
+        # A shared ID cannot represent a one-to-one source mapping.
+        external_id=external_id if len(names) <= 1 else None,
+        category=data.get("aisle"), unit=data.get("unit") or (parsed.unit if parsed else None),
+        quantity=str(data["amount"]) if data.get("amount") is not None else (parsed.quantity if parsed else None),
         metric_quantity=str(metric["amount"]) if use_metric else None,
         metric_unit=metric_unit if use_metric else None,
     )
