@@ -120,7 +120,9 @@ describe('home ingredient matching workflow', () => {
     first.unmount();
 
     render(<Home />);
+    await screen.findByRole('heading', { name: 'Tomato Pasta' });
     await user.click(await screen.findByRole('button', { name: /^Tomato/ }));
+    expect(screen.queryByRole('heading', { name: 'Tomato Pasta' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Tomato/ })).not.toBeInTheDocument();
     expect(JSON.parse(localStorage.getItem(key)!)).toEqual([]);
   });

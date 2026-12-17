@@ -8,6 +8,20 @@ from app.models import Recipe
 from crud import recipes
 
 
+def test_featured_fallback_preserves_refresh_date(db_session, monkeypatch):
+    old = datetime.now() - timedelta(days=40)
+    recipe = Recipe(title="Soup", spoonacular_id=12, image_url="https://example.org/soup.jpg",
+                    last_updated=old, is_featured=True)
+    db_session.add(recipe)
+    db_session.commit()
+    fetch = Mock(return_value={"recipes": []})
+    monkeypatch.setattr(recipes, "get_random_recipes", fetch)
+    for _ in range(2):
+        assert recipes.get_featured_recipes(db_session, 1) == [recipe]
+        assert recipe.last_updated == old
+    fetch.assert_called_once_with(1)
+
+
 def test_featured_fills_only_missing_slots_and_caches_results(client, db_session, monkeypatch):
     image = "https://example.org/recipe.jpg"
     db_session.add_all([

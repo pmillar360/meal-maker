@@ -23,8 +23,13 @@ function descriptionText(html: string): string {
 export default function RecipeDetail() {
     const router = useRouter();
     const { id } = router.query as { id?: string };
-    const { addToast } = useToast();
     const { isLoggedIn } = useAuth();
+    return <RecipeDetails key={`${id}-${isLoggedIn}`} id={id} isLoggedIn={isLoggedIn} />;
+}
+
+function RecipeDetails({ id, isLoggedIn }: { id?: string; isLoggedIn: boolean }) {
+    const router = useRouter();
+    const { addToast } = useToast();
 
     const [recipe, setRecipe] = useState<Recipe | null>(null);
     const [ingredientStatuses, setIngredientStatuses] = useState<Record<number, RecipeIngredientAvailability>>({});
@@ -39,9 +44,7 @@ export default function RecipeDetail() {
     useEffect(() => {
         if (!id) return;
         let active = true;
-        setAddedItems([]);
         const fetchRecipe = async () => {
-            setLoading(true);
             try {
                 if (isLoggedIn) {
                     const availability = await getRecipeAvailabilityById(id);

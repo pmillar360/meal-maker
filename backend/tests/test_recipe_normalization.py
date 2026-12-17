@@ -3,7 +3,19 @@ from sqlalchemy import select
 from app import models
 from crud.recipe_import import save_import, spoonacular_recipe, free_text_line
 from tests.normalization_fixtures import fixture_recipes, STRUCTURED
-from util.recipe_normalization import display_amount, ingredient_key
+from util.recipe_normalization import display_amount, ingredient_key, instruction_sections
+
+
+def test_instruction_numbers_after_intro():
+    assert instruction_sections("Directions: 1. Mix ingredients. 2. Bake.") == [
+        {"name": "", "steps": ["Directions:", "Mix ingredients.", "Bake."]}
+    ]
+
+
+def test_instruction_numbers_preserve_temperatures():
+    assert instruction_sections("1. Preheat to 350. Wait until hot. 2. Bake.") == [
+        {"name": "", "steps": ["Preheat to 350. Wait until hot.", "Bake."]}
+    ]
 
 
 @pytest.mark.parametrize("quantity,unit,expected", [

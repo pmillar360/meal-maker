@@ -161,6 +161,7 @@ def save_import(db: Session, data: ImportedRecipe, featured=None):
                     recipe.spoonacular_id = int(data.external_id)
                 if featured is not None:
                     recipe.is_featured = featured
+                    recipe.featured_at = datetime.datetime.now() if featured else None
                 if "lines" in data.model_fields_set:
                     recipe.recipe_ingredients = [
                         models.RecipeIngredient(position=index, ingredient_id=resolve_ingredient(db, data.provider, line).id,

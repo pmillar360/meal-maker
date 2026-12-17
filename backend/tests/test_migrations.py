@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 import pytest
@@ -15,15 +16,16 @@ LEGACY_REVISION = "7bd3a31eecbf"
 
 
 @pytest.fixture(params=["sqlite", "postgresql"])
-def migration_database(request, tmp_path):
+def migration_database(request):
     env = os.environ.copy()
     if request.param == "sqlite":
-        url = f"sqlite:///{(tmp_path / 'migration.db').as_posix()}"
-        engine = create_engine(url)
-        try:
-            yield engine, {**env, "DATABASE_URL": url}
-        finally:
-            engine.dispose()
+        with TemporaryDirectory() as directory:
+            url = f"sqlite:///{(Path(directory) / 'migration.db').as_posix()}"
+            engine = create_engine(url)
+            try:
+                yield engine, {**env, "DATABASE_URL": url}
+            finally:
+                engine.dispose()
         return
 
     url = os.environ.get("TEST_POSTGRES_MIGRATION_URL")
@@ -142,6 +144,30 @@ def test_fridge_identity_backfill_preserves_items_and_catalog_ids(migration_data
         assert db.execute(text("SELECT name, quantity, ingredient_id FROM fridge_items ORDER BY id")).all() == [
             ("carrot", "2", 42), ("Unknown food", "1", None),
         ]
+
+
+@pytest.mark.parametrize("existing", [True, False])
+def test_spring_onion_identity(migration_database, existing):
+    engine, env = migration_database
+
+    def upgrade(revision):
+        subprocess.run([sys.executable, "-m", "alembic", "upgrade", revision], cwd=BACKEND_DIR, env=env, check=True)
+
+    upgrade("a24f972c8b16")
+    with engine.begin() as db:
+        if existing:
+            db.execute(text("INSERT INTO ingredients (id, name, lookup_key) VALUES (2, 'Green onion', 'green onion')"))
+        db.execute(text("INSERT INTO ingredients (id, name, lookup_key) VALUES (1, 'Spring onion', 'spring onion')"))
+        db.execute(text("INSERT INTO ingredient_sources VALUES ('example', 'a', 1)"))
+        db.execute(text("INSERT INTO fridge_items (id, name, ingredient_id) VALUES (1, 'Spring onions', 1)"))
+        db.execute(text("INSERT INTO recipes (id, title, last_updated, is_featured) VALUES (10, 'Soup', CURRENT_TIMESTAMP, false)"))
+        db.execute(text("INSERT INTO recipe_ingredient (recipe_id, ingredient_id, position) VALUES (10, 1, 0)"))
+    upgrade("head")
+    target = 2 if existing else 1
+    with engine.connect() as db:
+        assert db.execute(text("SELECT id, lookup_key FROM ingredients")).all() == [(target, "green onion")]
+        for table in ("recipe_ingredient", "ingredient_sources", "fridge_items"):
+            assert db.scalars(text(f"SELECT ingredient_id FROM {table}")).all() == [target]
 
 
 def test_concurrent_imports_share_identity(migration_database):

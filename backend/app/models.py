@@ -94,7 +94,8 @@ class Recipe(Base):
     instructions = mapped_column(Text)
     user_id = mapped_column(Integer, ForeignKey("users.id"))
     image_url = mapped_column(String)
-    last_updated: Mapped[datetime.datetime] = mapped_column(DateTime, default=datetime.datetime.now, onupdate=datetime.datetime.now)
+    last_updated: Mapped[datetime.datetime] = mapped_column(DateTime, default=datetime.datetime.now)
+    featured_at = mapped_column(DateTime)
     is_featured: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     provider = mapped_column(String)

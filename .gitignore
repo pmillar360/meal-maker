@@ -11,6 +11,7 @@ env.bak/
 *.sqlite3
 *.db
 .pytest_cache
+.uv-cache
 
 # Node.js
 node_modules/

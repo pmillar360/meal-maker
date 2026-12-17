@@ -151,10 +151,11 @@ def get_featured_recipes(db: Session, number: int):
     public = db.query(models.Recipe).filter(models.Recipe.user_id.is_(None))
     featured = {}
     for recipe in public.filter_by(is_featured=True).order_by(models.Recipe.id):
-        if recipe.last_updated >= cutoff and _has_image(recipe.image_url):
+        if (recipe.featured_at or recipe.last_updated) >= cutoff and _has_image(recipe.image_url):
             featured[recipe.id] = recipe
         else:
             recipe.is_featured = False
+            recipe.featured_at = None
 
     if db.dirty:
         db.commit()
@@ -187,6 +188,7 @@ def get_featured_recipes(db: Session, number: int):
         for recipe in local.order_by(func.random()).yield_per(20):
             if _has_image(recipe.image_url):
                 recipe.is_featured = True
+                recipe.featured_at = datetime.datetime.now()
                 featured[recipe.id] = recipe
                 if len(featured) == number:
                     break

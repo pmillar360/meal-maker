@@ -18,7 +18,8 @@ export function readGuestFridge(): FridgeSelection[] {
 export function resolveGuestSelections(items: FridgeSelection[], catalog: Ingredient[]): FridgeSelection[] {
   const resolved = new Map<number | string, FridgeSelection>();
   for (const item of items) {
-    const match = catalog.find(ingredient => matchesSelection(item, ingredient));
+    const match = (item.id === undefined ? undefined : catalog.find(ingredient => ingredient.id === item.id))
+      ?? catalog.find(ingredient => matchesSelection({ name: item.name }, ingredient));
     const selection = match ? { id: match.id, name: match.name } : item;
     resolved.set(selection.id ?? selection.name.trim().toLowerCase(), selection);
   }

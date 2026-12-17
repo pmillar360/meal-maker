@@ -30,6 +30,10 @@ function rankFridgeMatches(summaries: RecipeAvailabilitySummary[]) {
 
 export default function Home() {
   const { isLoggedIn, isLoading: authLoading } = useAuth();
+  return <HomeContent key={isLoggedIn ? 'account' : 'guest'} isLoggedIn={isLoggedIn} authLoading={authLoading} />;
+}
+
+function HomeContent({ isLoggedIn, authLoading }: { isLoggedIn: boolean; authLoading: boolean }) {
   const [featuredRecipes, setFeaturedRecipes] = useState<Recipe[]>([]);
   const [ingredients, setIngredients] = useState<Ingredient[]>([]);
   const [fridgeItems, setFridgeItems] = useState<FridgeItem[]>([]);
@@ -39,7 +43,8 @@ export default function Home() {
   const [availabilityByRecipeId, setAvailabilityByRecipeId] = useState<Record<number, RecipeAvailabilitySummary>>({});
   const [favouriteRecipeIds, setFavouriteRecipeIds] = useState<number[]>([]);
   const [loading, setLoading] = useState(true);
-  const [matchingLoading, setMatchingLoading] = useState(false);
+  const [matchingLoading, setMatchingLoading] = useState(isLoggedIn);
+  const canShowMatches = isLoggedIn || localFridgeItems.length > 0;
 
   const selectedFridgeIngredients = useMemo(() => {
     const items = isLoggedIn
@@ -51,14 +56,8 @@ export default function Home() {
     }));
   }, [isLoggedIn, fridgeItems, localFridgeItems, ingredients]);
 
-  const loadLoggedInMatches = async () => {
-    setMatchingLoading(true);
-    try {
-      const [fridgeData, availabilityData] = await Promise.all([
-        getFridgeIngredients(),
-        getRecipesWithFridgeAvailability(),
-      ]);
-
+  const loadLoggedInMatches = () =>
+    Promise.all([getFridgeIngredients(), getRecipesWithFridgeAvailability()]).then(([fridgeData, availabilityData]) => {
       setFridgeItems(fridgeData);
 
       const sortedAvailability = rankFridgeMatches(availabilityData);
@@ -71,54 +70,47 @@ export default function Home() {
 
       setMatchedRecipes(topMatches);
       setAvailabilityByRecipeId(nextAvailabilityMap);
-    } catch (error) {
+    }).catch(error => {
       console.error('Failed to load fridge-based recipe matches:', error);
-    } finally {
-      setMatchingLoading(false);
-    }
-  };
+    }).finally(() => setMatchingLoading(false));
 
   useEffect(() => {
     const loadFeaturedRecipes = async () => {
+      let catalog: Ingredient[] = [];
       try {
         const [recipes, allIngredients] = await Promise.all([
           getFeaturedRecipes(9),
           getAllIngredients(),
         ]);
         setFeaturedRecipes(uniqueRecipes(recipes));
+        catalog = allIngredients;
         setIngredients(allIngredients);
-        setLoading(false);
       } catch (error) {
         if (axios.isAxiosError(error) && !error.response) {
           // Network error — server is asleep, overlay handles it, keep loading state
-        } else {
-          console.error("Failed to load featured recipes:", error);
-          setLoading(false);
+          return;
         }
+        console.error("Failed to load featured recipes:", error);
       }
+      if (!isLoggedIn) {
+        try {
+          setLocalFridgeItems(resolveGuestSelections(readGuestFridge(), catalog));
+        } catch (error) {
+          console.error('Failed to read guest fridge ingredients:', error);
+        }
+        setLocalFridgeLoaded(true);
+      }
+      setLoading(false);
     };
     loadFeaturedRecipes();
-  }, []);
-
-  useEffect(() => {
-    if (!isLoggedIn) {
-      setFridgeItems([]);
-      setAvailabilityByRecipeId({});
-      return;
-    }
-
-    loadLoggedInMatches();
   }, [isLoggedIn]);
 
   useEffect(() => {
-    if (authLoading || isLoggedIn || localFridgeItems.length === 0) {
-      if (!isLoggedIn) {
-        setMatchedRecipes([]);
-        setAvailabilityByRecipeId({});
-        setMatchingLoading(false);
-      }
-      return;
-    }
+    if (isLoggedIn) loadLoggedInMatches();
+  }, [isLoggedIn]);
+
+  useEffect(() => {
+    if (authLoading || isLoggedIn || localFridgeItems.length === 0) return;
 
     let cancelled = false;
     const loadLocalMatches = async () => {
@@ -192,17 +184,6 @@ export default function Home() {
   }, [isLoggedIn]);
 
   useEffect(() => {
-    if (loading || localFridgeLoaded) return;
-    try {
-      setLocalFridgeItems(resolveGuestSelections(readGuestFridge(), ingredients));
-    } catch (error) {
-      console.error('Failed to read guest fridge ingredients:', error);
-    } finally {
-      setLocalFridgeLoaded(true);
-    }
-  }, [ingredients, loading, localFridgeLoaded]);
-
-  useEffect(() => {
     if (isLoggedIn || !localFridgeLoaded) {
       return;
     }
@@ -231,6 +212,7 @@ export default function Home() {
         await Promise.all(
           itemsToAdd.map(({ id, name }) => addFridgeIngredient({ ingredient_id: id, name, quantity: '' }))
         );
+        setMatchingLoading(true);
         await loadLoggedInMatches();
       } catch (error) {
         console.error('Failed to add fridge ingredient:', error);
@@ -248,6 +230,7 @@ export default function Home() {
     if (isLoggedIn && typeof value === 'number') {
       try {
         await deleteFridgeIngredient(value);
+        setMatchingLoading(true);
         await loadLoggedInMatches();
       } catch (error) {
         console.error('Failed to remove fridge ingredient:', error);
@@ -336,9 +319,9 @@ export default function Home() {
           </div>
 
           <div className="grid md:grid-cols-3 gap-6">
-            {matchingLoading ? (
+            {canShowMatches && matchingLoading ? (
               <p>Finding your best recipe matches...</p>
-            ) : matchedRecipes.length > 0 ? (
+            ) : canShowMatches && matchedRecipes.length > 0 ? (
               matchedRecipes.map((recipe) => (
                 <RecipeCard
                   key={recipe.id}

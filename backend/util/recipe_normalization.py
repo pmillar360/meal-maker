@@ -54,7 +54,24 @@ def instruction_sections(value):
         if index % 2:
             heading = plain_text(part)
         else:
-            steps = list(filter(None, re.split(r"(?:^|\s+)\d+\.\s+|\n+", plain_text(part))))
+            steps = []
+            for line in plain_text(part).splitlines():
+                marker = re.match(r"(\d+)\.\s+", line)
+                if not marker:
+                    marker = re.search(r"(?<= )(1)\. (?=.+? 2\. )", line)
+                if marker:
+                    if marker.start():
+                        steps.append(line[:marker.start()].rstrip())
+                    number = int(marker[1])
+                    line = line[marker.end():]
+                    while True:
+                        step, separator, rest = line.partition(f" {number + 1}. ")
+                        if not separator:
+                            break
+                        steps.append(step)
+                        number += 1
+                        line = rest
+                steps.append(line)
             if steps:
                 result.append({"name": heading, "steps": steps})
     return result
