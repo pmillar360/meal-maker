@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 import os
+from pathlib import Path
 import subprocess
 import sys
 
@@ -81,6 +82,7 @@ def test_startup_requires_secret(secret):
 
     result = subprocess.run(
         [sys.executable, "-c", "import app.main"],
+        cwd=Path(__file__).resolve().parents[1],
         env=env,
         capture_output=True,
         text=True,

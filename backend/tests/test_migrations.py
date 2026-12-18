@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 import pytest
@@ -15,15 +16,16 @@ LEGACY_REVISION = "7bd3a31eecbf"
 
 
 @pytest.fixture(params=["sqlite", "postgresql"])
-def migration_database(request, tmp_path):
+def migration_database(request):
     env = os.environ.copy()
     if request.param == "sqlite":
-        url = f"sqlite:///{(tmp_path / 'migration.db').as_posix()}"
-        engine = create_engine(url)
-        try:
-            yield engine, {**env, "DATABASE_URL": url}
-        finally:
-            engine.dispose()
+        with TemporaryDirectory() as directory:
+            url = f"sqlite:///{(Path(directory) / 'migration.db').as_posix()}"
+            engine = create_engine(url)
+            try:
+                yield engine, {**env, "DATABASE_URL": url}
+            finally:
+                engine.dispose()
         return
 
     url = os.environ.get("TEST_POSTGRES_MIGRATION_URL")
