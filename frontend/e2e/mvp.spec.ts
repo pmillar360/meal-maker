@@ -24,23 +24,37 @@ test('a guest can enter an on-hand ingredient and get matching recipes', async (
 
   const ingredientSearch = page.getByPlaceholder('Try eggs, spinach, onion...');
   await ingredientSearch.fill('Tomato');
+  const suggestions = page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/recipes/suggestions/' && response.request().method() === 'GET'
+  );
   await page.getByText('Tomato', { exact: true }).click();
+  const response = await suggestions;
+  expect(new URL(response.url()).searchParams.get('count')).toBe('9');
+  expect(await response.json()).toHaveLength(9);
+  const matches = page.locator('section').filter({ has: page.getByRole('heading', { name: 'What Can I Cook Right Now?' }) });
+  await expect(matches.locator('a[href^="/recipes/"]')).toHaveCount(9);
 
   await expect(page.getByRole('button', { name: 'Tomato ×' })).toBeVisible();
-  await expect(recipeCards(page).filter({ hasText: 'Tomato Pasta' })).toBeVisible();
+  await expect(matches.getByRole('link').filter({ hasText: 'Tomato Pasta' })).toBeVisible();
   await expect(page.getByText('1/2 ingredients available').first()).toBeVisible();
   await expect
     .poll(() => page.evaluate(() => localStorage.getItem('meal-maker-local-fridge-items')))
     .toContain('Tomato');
+
+  await page.goto('/recipes');
+  await expect(recipeCards(page).filter({ hasText: 'Apple Snack' })).toBeVisible();
+  await page.getByLabel('Apply fridge ingredients').check();
+  await expect(recipeCards(page).filter({ hasText: 'Tomato Pasta' })).toBeVisible();
+  await expect(recipeCards(page).filter({ hasText: 'Apple Snack' })).toHaveCount(0);
 });
 
 test('recipes can be filtered by ingredient, meal type, and diet', async ({ page }) => {
   await page.goto('/recipes');
-  await expect(recipeCards(page)).toHaveCount(6);
+  await expect(recipeCards(page)).toHaveCount(13);
 
   const ingredientFilter = page.getByText('Ingredients:', { exact: true }).locator('..');
   await chooseAutocompleteOption(page, ingredientFilter, 'Tomato');
-  await expect(recipeCards(page)).toHaveCount(5);
+  await expect(recipeCards(page)).toHaveCount(10);
   await expect(recipeCards(page).filter({ hasText: 'Apple Snack' })).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Clear Filters' }).click();
@@ -117,4 +131,32 @@ test('missing ingredients generate a shopping list that can be updated and delet
   await expect(page.getByRole('heading', { name: 'Completed items' })).toBeVisible();
   await page.getByTitle('buttonDeleteItem').click();
   await expect(page.getByText('Your shopping list is empty')).toBeVisible();
+});
+
+for (const width of [390, 1280]) {
+  test(`both providers render normalized recipes at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    for (const [id, amount] of [[7, '240 mL'], [8, '250 mL']] as const) {
+      await page.goto(`/recipes/${id}`);
+      await expect(page.getByRole('heading', { name: 'Green onion broth' })).toBeVisible();
+      await expect(page.getByRole('cell', { name: amount })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Broth', exact: true })).toBeVisible();
+      await expect(page.getByText('Simmer.', { exact: true })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    }
+  });
+}
+
+test('an ingredient alias finds both source recipes and favourites keep their local IDs', async ({ page }) => {
+  await page.goto('/recipes');
+  await register(page);
+  const filter = page.getByText('Ingredients:', { exact: true }).locator('..');
+  await filter.locator('input').fill('scallions');
+  await filter.getByText('green onion', { exact: true }).click();
+  await expect(recipeCards(page)).toHaveCount(2);
+  await page.locator('a[href="/recipes/7"]').getByRole('button').click();
+  await expect(page.locator('a[href="/recipes/7"]').getByRole('button', { name: 'Remove Recipe from Favourites' })).toBeVisible();
+  await page.getByRole('link', { name: 'Favourites', exact: true }).click();
+  await expect(page.locator('a[href="/recipes/7"]')).toBeVisible();
+  await expect(page.locator('a[href="/recipes/8"]')).toHaveCount(0);
 });

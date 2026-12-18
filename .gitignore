@@ -11,6 +11,7 @@ env.bak/
 *.sqlite3
 *.db
 .pytest_cache
+.uv-cache
 
 # Node.js
 node_modules/
@@ -52,7 +53,5 @@ Thumbs.db
 
 .devcontainer
 .notes/
-.github/copilot-instructions.md
 /frontend/next-env.d.ts
-CLAUDE.md
-AGENTS.md
+*.tsbuildinfo

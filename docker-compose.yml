@@ -1,6 +1,6 @@
 services:
   db:
-    image: postgres:18
+    image: postgres:18.7-trixie
     environment:
       POSTGRES_USER: meal_maker
       POSTGRES_PASSWORD: meal_maker_dev
@@ -32,7 +32,10 @@ services:
     restart: unless-stopped 
 
   frontend:
-    build: ./frontend
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
     container_name: meal-maker-frontend
     expose:
       - "3000"

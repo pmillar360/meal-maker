@@ -10,155 +10,145 @@ import {
   getUserFavouriteRecipes,
 } from '../services/recipeService';
 import { getAllIngredients } from '../services/ingredientService';
-import { rankRecipeAvailability, RecipeRankingMode } from '../services/recipeRankingService';
+import { rankRecipeAvailability, RecipeRankingMode, uniqueRecipes } from '../services/recipeRankingService';
 import RecipeCard from '../components/RecipeCard';
 import { useAuth } from '../context/AuthContext';
 import { addFridgeIngredient, deleteFridgeIngredient, getFridgeIngredients } from '../services/fridgeService';
 import IngredientMultiSelect from '../components/IngredientMultiSelect';
 
+import { FridgeSelection, GUEST_FRIDGE_STORAGE_KEY, matchesSelection, readGuestFridge, resolveGuestSelections } from '../services/guestFridge';
+
 const HOME_RANKING_MODE: RecipeRankingMode = 'balanced';
-const GUEST_FRIDGE_STORAGE_KEY = 'meal-maker-local-fridge-items';
+
+
+function rankFridgeMatches(summaries: RecipeAvailabilitySummary[]) {
+  return rankRecipeAvailability(
+    summaries.filter(summary => summary.available_ingredients > 0),
+    HOME_RANKING_MODE
+  );
+}
 
 export default function Home() {
   const { isLoggedIn, isLoading: authLoading } = useAuth();
+  return <HomeContent key={isLoggedIn ? 'account' : 'guest'} isLoggedIn={isLoggedIn} authLoading={authLoading} />;
+}
+
+function HomeContent({ isLoggedIn, authLoading }: { isLoggedIn: boolean; authLoading: boolean }) {
   const [featuredRecipes, setFeaturedRecipes] = useState<Recipe[]>([]);
   const [ingredients, setIngredients] = useState<Ingredient[]>([]);
   const [fridgeItems, setFridgeItems] = useState<FridgeItem[]>([]);
-  const [localFridgeItems, setLocalFridgeItems] = useState<string[]>([]);
+  const [localFridgeItems, setLocalFridgeItems] = useState<FridgeSelection[]>([]);
   const [localFridgeLoaded, setLocalFridgeLoaded] = useState(false);
   const [matchedRecipes, setMatchedRecipes] = useState<Recipe[]>([]);
   const [availabilityByRecipeId, setAvailabilityByRecipeId] = useState<Record<number, RecipeAvailabilitySummary>>({});
   const [favouriteRecipeIds, setFavouriteRecipeIds] = useState<number[]>([]);
   const [loading, setLoading] = useState(true);
-  const [matchingLoading, setMatchingLoading] = useState(false);
+  const [matchingLoading, setMatchingLoading] = useState(isLoggedIn);
+  const canShowMatches = isLoggedIn || localFridgeItems.length > 0;
 
-  const activeFridgeNames = useMemo(
-    () => (isLoggedIn ? fridgeItems.map((item) => item.name) : localFridgeItems),
-    [isLoggedIn, fridgeItems, localFridgeItems]
-  );
+  const selectedFridgeIngredients = useMemo(() => {
+    const items = isLoggedIn
+      ? fridgeItems.map(item => ({ id: item.ingredient_id ?? undefined, name: item.name }))
+      : localFridgeItems;
+    return items.map((item, index) => ({
+      name: item.name,
+      id: item.id ?? ingredients.find(ingredient => matchesSelection(item, ingredient))?.id ?? -(index + 1),
+    }));
+  }, [isLoggedIn, fridgeItems, localFridgeItems, ingredients]);
 
-  const selectedFridgeIngredients = useMemo(
-    () =>
-      activeFridgeNames.map((name, index) => {
-        const matchedIngredient = ingredients.find(
-          (ingredient) => ingredient.name.toLowerCase() === name.toLowerCase()
-        );
-
-        return {
-          id: matchedIngredient?.id ?? -(index + 1),
-          name,
-        };
-      }),
-    [activeFridgeNames, ingredients]
-  );
-
-  const loadLoggedInMatches = async () => {
-    setMatchingLoading(true);
-    try {
-      const [fridgeData, availabilityData] = await Promise.all([
-        getFridgeIngredients(),
-        getRecipesWithFridgeAvailability(),
-      ]);
-
+  const loadLoggedInMatches = () =>
+    Promise.all([getFridgeIngredients(), getRecipesWithFridgeAvailability()]).then(([fridgeData, availabilityData]) => {
       setFridgeItems(fridgeData);
 
-      const sortedAvailability = rankRecipeAvailability(availabilityData, HOME_RANKING_MODE);
+      const sortedAvailability = rankFridgeMatches(availabilityData);
 
-      const topMatches = sortedAvailability.slice(0, 9);
+      const topMatches = uniqueRecipes(sortedAvailability.map(item => item.recipe)).slice(0, 9);
       const nextAvailabilityMap: Record<number, RecipeAvailabilitySummary> = {};
-      topMatches.forEach((item) => {
+      sortedAvailability.forEach((item) => {
         nextAvailabilityMap[item.recipe.id] = item;
       });
 
-      setMatchedRecipes(topMatches.map((item) => item.recipe));
+      setMatchedRecipes(topMatches);
       setAvailabilityByRecipeId(nextAvailabilityMap);
-    } catch (error) {
+    }).catch(error => {
       console.error('Failed to load fridge-based recipe matches:', error);
-    } finally {
-      setMatchingLoading(false);
-    }
-  };
+    }).finally(() => setMatchingLoading(false));
 
   useEffect(() => {
     const loadFeaturedRecipes = async () => {
+      let catalog: Ingredient[] = [];
       try {
         const [recipes, allIngredients] = await Promise.all([
           getFeaturedRecipes(9),
           getAllIngredients(),
         ]);
-        setFeaturedRecipes(recipes);
+        setFeaturedRecipes(uniqueRecipes(recipes));
+        catalog = allIngredients;
         setIngredients(allIngredients);
-        setLoading(false);
       } catch (error) {
         if (axios.isAxiosError(error) && !error.response) {
           // Network error — server is asleep, overlay handles it, keep loading state
-        } else {
-          console.error("Failed to load featured recipes:", error);
-          setLoading(false);
+          return;
         }
+        console.error("Failed to load featured recipes:", error);
       }
+      if (!isLoggedIn) {
+        try {
+          setLocalFridgeItems(resolveGuestSelections(readGuestFridge(), catalog));
+        } catch (error) {
+          console.error('Failed to read guest fridge ingredients:', error);
+        }
+        setLocalFridgeLoaded(true);
+      }
+      setLoading(false);
     };
     loadFeaturedRecipes();
-  }, []);
-
-  useEffect(() => {
-    if (!isLoggedIn) {
-      setFridgeItems([]);
-      setAvailabilityByRecipeId({});
-      return;
-    }
-
-    loadLoggedInMatches();
   }, [isLoggedIn]);
 
   useEffect(() => {
-    if (authLoading || isLoggedIn || localFridgeItems.length === 0) {
-      if (!isLoggedIn) {
-        setMatchedRecipes([]);
-        setAvailabilityByRecipeId({});
-        setMatchingLoading(false);
-      }
-      return;
-    }
+    if (isLoggedIn) loadLoggedInMatches();
+  }, [isLoggedIn]);
+
+  useEffect(() => {
+    if (authLoading || isLoggedIn || localFridgeItems.length === 0) return;
 
     let cancelled = false;
     const loadLocalMatches = async () => {
       setMatchingLoading(true);
       try {
-        const recipes = await getRecipesByIngredients(localFridgeItems, 9);
+        const recipes = await getRecipesByIngredients(
+          localFridgeItems.filter(item => item.id === undefined).map(item => item.name),
+          9,
+          localFridgeItems.flatMap(item => item.id === undefined ? [] : [item.id])
+        );
         const recipeDetails = await Promise.all(
-          recipes.map((recipe) => getRecipeById(recipe.id).catch(() => null))
+          uniqueRecipes(recipes).map((recipe) => getRecipeById(recipe.id).catch(() => null))
         );
         if (cancelled) return;
 
         const validDetails = recipeDetails.filter((recipe): recipe is Recipe => Boolean(recipe));
-        const fridgeSet = new Set(localFridgeItems.map((name) => name.trim().toLowerCase()));
+
         const nextAvailabilityMap: Record<number, RecipeAvailabilitySummary> = {};
 
         validDetails.forEach((recipe) => {
-          const total = recipe.recipe_ingredients?.length || 0;
-          const available = (recipe.recipe_ingredients || []).filter((item) =>
-            fridgeSet.has(item.ingredient.name.trim().toLowerCase())
-          ).length;
-          const missing = total - available;
+          const ingredients = new Map(recipe.recipe_ingredients?.map(({ ingredient }) => [ingredient.id, ingredient]));
+          const missingNames = [...ingredients.values()].filter(ingredient =>
+            !localFridgeItems.some(item => matchesSelection(item, ingredient))
+          ).map(ingredient => ingredient.name);
+          const total = ingredients.size;
+          const missing = missingNames.length;
+          const available = total - missing;
 
           nextAvailabilityMap[recipe.id] = {
             recipe,
             total_ingredients: total,
             available_ingredients: available,
             missing_ingredients: missing,
-            missing_ingredient_names: (recipe.recipe_ingredients || [])
-              .filter((item) => !fridgeSet.has(item.ingredient.name.trim().toLowerCase()))
-              .map((item) => item.ingredient.name),
+            missing_ingredient_names: missingNames,
           };
         });
 
-        const rankedSummaries = rankRecipeAvailability(
-          validDetails
-            .map((recipe) => nextAvailabilityMap[recipe.id])
-            .filter((summary): summary is RecipeAvailabilitySummary => Boolean(summary)),
-          HOME_RANKING_MODE
-        );
+        const rankedSummaries = rankFridgeMatches(validDetails.map(recipe => nextAvailabilityMap[recipe.id]));
 
         const sortedRecipes = rankedSummaries.map((summary) => summary.recipe);
         const sortedAvailabilityMap: Record<number, RecipeAvailabilitySummary> = {};
@@ -194,20 +184,6 @@ export default function Home() {
   }, [isLoggedIn]);
 
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem(GUEST_FRIDGE_STORAGE_KEY);
-      const items: unknown = stored ? JSON.parse(stored) : [];
-      if (Array.isArray(items)) {
-        setLocalFridgeItems(items.filter((item): item is string => typeof item === 'string'));
-      }
-    } catch (error) {
-      console.error('Failed to read guest fridge ingredients:', error);
-    } finally {
-      setLocalFridgeLoaded(true);
-    }
-  }, []);
-
-  useEffect(() => {
     if (isLoggedIn || !localFridgeLoaded) {
       return;
     }
@@ -224,10 +200,8 @@ export default function Home() {
       return;
     }
 
-    const activeNameSet = new Set(activeFridgeNames.map((name) => name.toLowerCase()));
-    const itemsToAdd = items
-      .map((item) => item.name.trim())
-      .filter((name) => Boolean(name) && !activeNameSet.has(name.toLowerCase()));
+    const selectedIds = new Set(selectedFridgeIngredients.map(item => item.id));
+    const itemsToAdd = items.filter(item => !selectedIds.has(item.id));
 
     if (itemsToAdd.length === 0) {
       return;
@@ -236,8 +210,9 @@ export default function Home() {
     if (isLoggedIn) {
       try {
         await Promise.all(
-          itemsToAdd.map((name) => addFridgeIngredient({ name, quantity: '' }))
+          itemsToAdd.map(({ id, name }) => addFridgeIngredient({ ingredient_id: id, name, quantity: '' }))
         );
+        setMatchingLoading(true);
         await loadLoggedInMatches();
       } catch (error) {
         console.error('Failed to add fridge ingredient:', error);
@@ -246,10 +221,7 @@ export default function Home() {
     }
 
     setLocalFridgeItems((prev) => {
-      const existingNames = new Set(prev.map((item) => item.toLowerCase()));
-      const nextItems = itemsToAdd.filter(
-        (name) => !existingNames.has(name.toLowerCase())
-      );
+      const nextItems = itemsToAdd.filter(ingredient => !prev.some(item => matchesSelection(item, ingredient)));
       return [...prev, ...nextItems];
     });
   };
@@ -258,6 +230,7 @@ export default function Home() {
     if (isLoggedIn && typeof value === 'number') {
       try {
         await deleteFridgeIngredient(value);
+        setMatchingLoading(true);
         await loadLoggedInMatches();
       } catch (error) {
         console.error('Failed to remove fridge ingredient:', error);
@@ -265,8 +238,8 @@ export default function Home() {
       return;
     }
 
-    if (typeof value === 'string') {
-      setLocalFridgeItems((prev) => prev.filter((item) => item !== value));
+    if (!isLoggedIn) {
+      setLocalFridgeItems(prev => prev.filter(item => (item.id ?? item.name) !== value));
     }
   };
 
@@ -333,22 +306,22 @@ export default function Home() {
                 ))
               : localFridgeItems.map((item) => (
                   <button
-                    key={item}
-                    onClick={() => handleRemoveFridgeItem(item)}
+                    key={item.id ?? item.name}
+                    onClick={() => handleRemoveFridgeItem(item.id ?? item.name)}
                     className="rounded-full bg-blue-100 px-3 py-1 text-sm text-blue-800 hover:bg-blue-200"
                   >
-                    {item} ×
+                    {item.name} ×
                   </button>
                 ))}
-            {activeFridgeNames.length === 0 && (
+            {selectedFridgeIngredients.length === 0 && (
               <p className="text-sm text-gray-500">Add ingredients to start getting recipe matches.</p>
             )}
           </div>
 
           <div className="grid md:grid-cols-3 gap-6">
-            {matchingLoading ? (
+            {canShowMatches && matchingLoading ? (
               <p>Finding your best recipe matches...</p>
-            ) : matchedRecipes.length > 0 ? (
+            ) : canShowMatches && matchedRecipes.length > 0 ? (
               matchedRecipes.map((recipe) => (
                 <RecipeCard
                   key={recipe.id}

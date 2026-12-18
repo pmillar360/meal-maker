@@ -143,6 +143,19 @@ def main() -> None:
             ingredients=[(tomato, "2", "whole")],
         )
         db.commit()
+        from crud.recipe_import import save_import
+        from tests.normalization_fixtures import fixture_recipes
+        for imported in fixture_recipes():
+            save_import(db, imported)
+
+        # Ten tomato matches let Home exercise its nine-recipe suggestion limit locally.
+        for recipe_id in range(9, 14):
+            add_recipe(
+                db, recipe_id=recipe_id, title=f"Tomato Side {recipe_id}",
+                description="A tomato side dish.", cooking_time=5, servings=1,
+                meal_type=side, diets=[], ingredients=[(tomato, "1", "whole")],
+            )
+        db.commit()
 
 
 if __name__ == "__main__":

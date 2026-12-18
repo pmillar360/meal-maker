@@ -21,7 +21,7 @@ The current product plan includes the following core features:
 - Backend: FastAPI, SQLAlchemy, Alembic, and PostgreSQL
 - Local development fallback: SQLite can be used when a database URL is not configured
 - Production deployment: set `DATABASE_URL` to a Postgres connection string, such as the Neon database used by Render
-- Optional recipe integrations: Spoonacular or Edamam
+- Recipe sources include Spoonacular and TheMealDB.
 - Optional rapid auth and storage alternative: Firebase
 
 ## Project Structure
@@ -35,7 +35,7 @@ Implementation flow is organized as route handlers in the backend app layer, dat
 
 ### Prerequisites
 
-- Node.js 14+
+- Node.js 26.13.1
 - Python 3.13+
 - uv (Python package/project manager)
 - Docker Desktop running Linux containers for the local PostgreSQL database
@@ -89,8 +89,10 @@ To run all services in Docker instead, initialize the database before starting t
 ```bash
 docker compose up -d --wait db
 docker compose run --build --rm backend uv run alembic upgrade head
-docker compose up --build
+docker compose --env-file ./frontend/.env up --build
 ```
+
+Set `NEXT_PUBLIC_API_URL` in `frontend/.env` to the API URL reachable from the user's browser. The Compose command above passes it into the Next.js build and defaults to `http://localhost:8000` when unset. Rebuild the frontend image after changing the URL.
 
 The containerized backend connects to `db:5432`; the locally running backend uses `127.0.0.1:5433`. Database data persists in the `meal_maker_postgres_data` Docker volume. Stop only the database with `docker compose stop db` and start it again with `docker compose up -d --wait db`. `docker compose down` also preserves the data; adding `-v` deletes it.
 
@@ -187,10 +189,39 @@ Use this checklist to finish and verify the MVP:
 4. Ensure the recipe detail page returns and displays ingredients, instructions, cooking time, and servings.
 5. Confirm shopping list create, update, and delete flows work from the UI through the API.
 6. Keep backend and frontend API contracts in sync as endpoints evolve.
-7. Optionally integrate Spoonacular or Edamam for more dynamic recipe content.
+7. Verify imported recipes appear in the local library.
 8. Test the application end to end and prepare deployment once MVP behavior is stable.
 
 This README is now the single maintained source of truth for project scope, setup, validation, and near-term priorities.
+
+## How imported ingredients match
+
+Provider adapters build an `ImportedRecipe` with one `IngredientLine` per source line.
+Keep the original wording and pass quantities, units and preparation separately when available.
+Use `free_text_line` for unstructured lines. The importer keeps recipe IDs scoped to
+each provider while sharing ingredient lookup keys across recipes and fridges.
+
+The backend reads `backend/util/ingredients-with-possible-units.csv` on demand.
+It checks count units against the food and uses a unique Spoonacular name when
+only an ID is supplied. IDs with several distinct catalog names are resolved by
+name because even gluten-free and regular breads can share an ID. Unknown foods
+can still be imported. Possible units do not establish conversion ratios.
+
+Add reviewed English synonyms to `backend/util/ingredient_aliases.csv` as a
+canonical name followed by a semicolon and comma-separated aliases. Use singular
+forms where possible. An empty alias field preserves a grocery term such as
+`oats` during singularization. Restart the backend after edits. Changes to
+lookup keys apply to fresh imports and do not rewrite existing data.
+
+## Import recipes from TheMealDB
+
+From `backend/`, after applying the database migrations, search by meal name and import the results into the configured database:
+
+```powershell
+uv run python -m util.themealdb "Arrabiata"
+```
+
+Running the command again refreshes the same TheMealDB records. Spoonacular recipes stay separate, and both sources share the ingredient catalog. Each recipe commits independently, so a failed batch can be rerun. The shared key `1` is for development and education. Set `THEMEALDB_API_KEY` to use your own key. See [TheMealDB access and bulk limits](https://www.themealdb.com/api.php).
 
 ## Notes
 

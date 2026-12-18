@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
     getShoppingList,
     addShoppingListItem,
@@ -19,24 +19,22 @@ export default function ShoppingList() {
     const [addToFridge, setAddToFridge] = useState(true);
     const { addToast } = useToast();
 
-    const fetchShoppingList = useCallback(async () => {
-        setLoading(true);
-        try {
-            const data = await getShoppingList();
+    useEffect(() => {
+        let active = true;
+        getShoppingList().then(data => {
+            if (!active) return;
             setItems(data);
             setError(null);
-        } catch (err) {
+        }).catch(err => {
+            if (!active) return;
             console.error("Error fetching shopping list:", err);
             setError("Failed to load shopping list");
             addToast(toastCopy.shoppingList.loadFailed, "error");
-        } finally {
-            setLoading(false);
-        }
+        }).finally(() => {
+            if (active) setLoading(false);
+        });
+        return () => { active = false; };
     }, [addToast]);
-
-    useEffect(() => {
-        fetchShoppingList();
-    }, [fetchShoppingList]);
 
     const handleAddItem = async (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();

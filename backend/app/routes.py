@@ -28,7 +28,7 @@ def health_check():
     return {"status": "ok"}
 
 # Recipe Endpoints
-@router.get("/recipes/", response_model=List[schemas.Recipe])
+@router.get("/recipes/", response_model=List[schemas.RecipeListItem])
 def get_recipes(
     ingredients: Optional[str] = Query(None, description="Require all comma-separated ingredient names"),
     ingredient_ids: Optional[List[int]] = Query(None, description="Require all selected ingredient IDs"),
@@ -107,7 +107,7 @@ def add_missing_ingredients_to_shopping_list(
 
 @router.get("/recipes/featured/", response_model=List[schemas.RecipeDetail])
 def get_featured_recipes(
-    number: int = 3,
+    number: int = 9,
     db: Session = Depends(get_db),
 ):
     """Get a number of featured recipes"""
@@ -117,10 +117,12 @@ def get_featured_recipes(
 
 
 @router.get("/recipes/suggestions/", response_model=List[schemas.Recipe])
-def get_recipe_suggestions(ingredients: str = Query(...), count: int = 5, db: Session = Depends(get_db)):
+def get_recipe_suggestions(ingredients: str = "", count: int = 5, ingredient_ids: Optional[List[int]] = Query(None), db: Session = Depends(get_db)):
     """Get recipe suggestions based on user preferences"""
-    ingredient_names = ingredients.split(",") if ingredients else []
-    return recipes.get_recipe_suggestions_by_ingredients(db, ingredient_names, count, fetchExternal=True)
+    ingredient_names = [name.strip() for name in ingredients.split(",") if name.strip()]
+    if not ingredient_names and not ingredient_ids:
+        raise HTTPException(status_code=422, detail="Provide at least one ingredient name or ID")
+    return recipes.get_recipe_suggestions_by_ingredients(db, ingredient_names, count, fetchExternal=True, ingredient_ids=ingredient_ids)
 
 
 # Recipe Metadata Endpoints

@@ -94,7 +94,9 @@ def test_recipe_routes_reject_spoonacular_id_without_local_match(authenticated_c
 
 
 def test_spoonacular_instructions_are_cached_across_detail_routes(authenticated_client, db_session, test_user):
+    updated = datetime.datetime.now() - datetime.timedelta(days=29)
     recipe = models.Recipe(
+        last_updated=updated,
         title="Spoonacular Recipe",
         description="Test recipe",
         spoonacular_id=12345,
@@ -118,6 +120,7 @@ def test_spoonacular_instructions_are_cached_across_detail_routes(authenticated_
 
     db_session.refresh(recipe)
     assert recipe.instructions == "Chop the tomatoes.\nCook the pasta."
+    assert recipe.last_updated == updated
 
 
 def test_spoonacular_recipe_without_steps_caches_empty_result(client, db_session):
@@ -203,6 +206,23 @@ def test_recipe_detail_survives_spoonacular_timeout(client, db_session, stale):
     assert request.call_args.kwargs["timeout"] == (3, 8)
 
 
+@pytest.mark.parametrize("params", [{}, {"ingredients": ""}, {"ingredients": " , , "}])
+def test_suggestions_reject_empty_selection(client, params):
+    with patch("crud.recipes.get_recipes_by_ingredients_external", return_value=[]) as fetch:
+        response = client.get("/recipes/suggestions/", params=params)
+    assert response.status_code == 422
+    fetch.assert_not_called()
+
+
+def test_suggestions_accept_ids_alone(client, db_session, test_user):
+    recipe = _create_recipe_with_ingredients(db_session, test_user, ["Onion"])
+    ingredient_id = recipe.recipe_ingredients[0].ingredient_id
+    with patch("crud.recipes.get_recipes_by_ingredients_external", return_value=[]):
+        response = client.get("/recipes/suggestions/", params={"ingredient_ids": ingredient_id})
+    assert response.status_code == 200
+    assert [item["id"] for item in response.json()] == [recipe.id]
+
+
 def test_suggestions_return_local_matches_after_spoonacular_timeout(client, db_session, test_user):
     recipe = _create_recipe_with_ingredients(db_session, test_user, ["Onion"])
 
@@ -213,6 +233,38 @@ def test_suggestions_return_local_matches_after_spoonacular_timeout(client, db_s
     assert [item["id"] for item in response.json()] == [recipe.id]
     request.assert_called_once()
     assert request.call_args.kwargs["timeout"] == (3, 8)
+
+
+def test_suggestions_keep_each_local_and_external_match_once(client, db_session, test_user):
+    local = _create_recipe_with_ingredients(db_session, test_user, ["Onion"])
+    local.spoonacular_id = 100
+    db_session.commit()
+    suggestions = [{"id": 100}, {"id": 200}, {"id": 200}]
+    with (
+        patch("crud.recipes.get_recipes_by_ingredients_external", return_value=suggestions),
+        patch("crud.recipes.get_external_recipe_by_id", side_effect=lambda id: {
+            "id": id, "title": f"Recipe {id}", "extendedIngredients": [{"name": "onions"}],
+        }),
+    ):
+        response = client.get("/recipes/suggestions/", params={"ingredients": "Onion"})
+
+    assert response.status_code == 200
+    recipes = response.json()
+    assert [recipe["title"] for recipe in recipes] == [local.title, "Recipe 200"]
+    assert recipes[0]["id"] == local.id
+
+
+def test_guest_recipe_list_includes_ingredients_for_fridge_matching(client, db_session, test_user):
+    recipe = _create_recipe_with_ingredients(db_session, test_user, ["Onion"])
+    ingredient = recipe.recipe_ingredients[0].ingredient
+
+    response = client.get("/recipes/")
+    assert response.status_code == 200
+    summary = next(item for item in response.json() if item["id"] == recipe.id)
+    listed = summary["recipe_ingredients"][0]["ingredient"]
+    assert (listed["id"], listed["name"], listed["aliases"]) == (
+        ingredient.id, ingredient.name, ingredient.aliases
+    )
 
 
 def test_get_recipes(client, test_recipe):
@@ -256,6 +308,17 @@ def test_legacy_ingredient_filter_uses_all_exact_names(client, db_session, test_
     assert response.status_code == 200
     assert [recipe["id"] for recipe in response.json()] == [match.id]
     assert client.get("/recipes/", params={"ingredients": "onion,unknown"}).json() == []
+
+
+def test_onion_filter_credits_plural_recipe_ingredient(authenticated_client, db_session, test_user):
+    recipe = _create_recipe_with_ingredients(db_session, test_user, ["Onions", "Beef", "Pepper", "Salt"], title="Hot Sliced Beef")
+    authenticated_client.post("/fridge/", json={"name": "onion", "quantity": "1"})
+    response = authenticated_client.get("/recipes/with-fridge-availability/", params={"ingredients": "onion"})
+    assert response.status_code == 200
+    match, = response.json()
+    assert match["recipe"]["id"] == recipe.id
+    assert (match["available_ingredients"], match["total_ingredients"]) == (1, 4)
+    assert set(match["missing_ingredient_names"]) == {"Beef", "Pepper", "Salt"}
 
 
 def test_suggestions_can_use_any_on_hand_ingredient(client, db_session, test_user):

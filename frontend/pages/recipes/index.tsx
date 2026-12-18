@@ -12,13 +12,15 @@ import {
   getAllDiets,
 } from "../../services/recipeService";
 import { getAllIngredients } from "../../services/ingredientService";
-import { rankRecipeAvailability, RecipeRankingMode } from "../../services/recipeRankingService";
+import { rankRecipeAvailability, RecipeRankingMode, uniqueRecipes } from "../../services/recipeRankingService";
 import RecipeCard from "../../components/RecipeCard";
 import { useAuth } from "../../context/AuthContext";
 import { getFridgeIngredients } from "../../services/fridgeService";
 
+import { FridgeSelection, matchesSelection, readGuestFridge, resolveGuestSelections } from "../../services/guestFridge";
+
 const RECIPES_RANKING_MODE: RecipeRankingMode = "balanced";
-const GUEST_FRIDGE_STORAGE_KEY = "meal-maker-local-fridge-items";
+
 
 export default function Recipes() {
   const router = useRouter();
@@ -26,14 +28,20 @@ export default function Recipes() {
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [availabilityByRecipeId, setAvailabilityByRecipeId] = useState<Record<number, RecipeAvailabilitySummary>>({});
   const [ingredients, setIngredients] = useState<Ingredient[]>([]);
-  const [fridgeIngredientNames, setFridgeIngredientNames] = useState<string[]>([]);
+  const [fridgeSelections, setFridgeSelections] = useState<FridgeSelection[]>([]);
   const [mealTypes, setMealTypes] = useState<MealType[]>([]);
   const [diets, setDiets] = useState<Diet[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [recipesLoading, setRecipesLoading] = useState(true);
   const [searchInput, setSearchInput] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [applyFridgeIngredients, setApplyFridgeIngredients] = useState(false);
-  const [initializedApplyFromQuery, setInitializedApplyFromQuery] = useState(false);
+  const [fridgeOverride, setApplyFridgeIngredients] = useState<boolean>();
+  const applyFridgeValue = router.query.applyFridge;
+  const applyFridgeIngredients = fridgeOverride ?? (router.isReady && (
+    applyFridgeValue === "1" ||
+    applyFridgeValue === "true" ||
+    (Array.isArray(applyFridgeValue) && applyFridgeValue.includes("1"))
+  ));
   const [filters, setFilters] = useState<Filters>({
     ingredients: [],
     mealTypes: [],
@@ -55,29 +63,10 @@ export default function Recipes() {
     return () => clearTimeout(timeout);
   }, [searchInput]);
 
-  useEffect(() => {
-    if (!router.isReady || initializedApplyFromQuery) {
-      return;
-    }
-
-    const applyFridgeValue = router.query.applyFridge;
-    const shouldApplyFromQuery =
-      applyFridgeValue === "1" ||
-      applyFridgeValue === "true" ||
-      (Array.isArray(applyFridgeValue) && applyFridgeValue.includes("1"));
-
-    if (shouldApplyFromQuery) {
-      setApplyFridgeIngredients(true);
-    }
-
-    setInitializedApplyFromQuery(true);
-  }, [router.isReady, router.query.applyFridge, initializedApplyFromQuery]);
-
   // Need to ensure the ingredients, mealtypes, diets are loaded first, then recipes and filter changes
   useEffect(() => {
     // Initial data fetch without filters
     const fetchInitialData = async () => {
-      setLoading(true);
       try {
         const [ingredientsData, mealTypesData, dietsData] = await Promise.all([
           getAllIngredients(),
@@ -91,7 +80,7 @@ export default function Recipes() {
       } catch (error) {
         console.error("Error fetching initial data:", error);
       } finally {
-        setLoading(false);
+        setCatalogLoading(false);
       }
     };
     fetchInitialData();
@@ -102,68 +91,45 @@ export default function Recipes() {
       if (isLoggedIn) {
         try {
           const fridgeItems = await getFridgeIngredients();
-          setFridgeIngredientNames(
-            fridgeItems
-              .map((item) => item.name.trim())
-              .filter((name) => Boolean(name))
-          );
+          setFridgeSelections(fridgeItems.map(item => ({ name: item.name, id: item.ingredient_id ?? undefined })));
         } catch (error) {
           console.error("Error fetching fridge ingredient names:", error);
-          setFridgeIngredientNames([]);
+          setFridgeSelections([]);
         }
-        return;
-      }
-
-      const stored = localStorage.getItem(GUEST_FRIDGE_STORAGE_KEY);
-      if (!stored) {
-        setFridgeIngredientNames([]);
         return;
       }
 
       try {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed)) {
-          setFridgeIngredientNames(
-            parsed
-              .map((item) => String(item).trim())
-              .filter((name) => Boolean(name))
-          );
-          return;
-        }
+        setFridgeSelections(readGuestFridge());
+        return;
       } catch (error) {
         console.error("Error reading local fridge ingredient names:", error);
       }
 
-      setFridgeIngredientNames([]);
+      setFridgeSelections([]);
     };
 
     loadFridgeIngredientNames();
   }, [isLoggedIn]);
 
-  const normalizedFridgeIngredientNames = useMemo(
-    () => new Set(fridgeIngredientNames.map((name) => name.trim().toLowerCase()).filter(Boolean)),
-    [fridgeIngredientNames]
-  );
-
   const visibleRecipes = useMemo(() => {
     if (!applyFridgeIngredients) return recipes;
 
     if (isLoggedIn) {
-      return fridgeIngredientNames.length > 0
+      return fridgeSelections.length > 0
         ? recipes.filter((recipe) => availabilityByRecipeId[recipe.id]?.available_ingredients > 0)
         : recipes;
     }
 
-    return normalizedFridgeIngredientNames.size > 0
+    const guestSelections = resolveGuestSelections(fridgeSelections, ingredients);
+    return guestSelections.length > 0
       ? recipes.filter((recipe) =>
           (recipe.recipe_ingredients || []).some((recipeIngredient) =>
-            normalizedFridgeIngredientNames.has(
-              recipeIngredient.ingredient.name.trim().toLowerCase()
-            )
+            guestSelections.some(item => matchesSelection(item, recipeIngredient.ingredient))
           )
         )
       : recipes;
-  }, [recipes, availabilityByRecipeId, isLoggedIn, applyFridgeIngredients, fridgeIngredientNames.length, normalizedFridgeIngredientNames]);
+  }, [recipes, availabilityByRecipeId, isLoggedIn, applyFridgeIngredients, fridgeSelections, ingredients]);
 
   const queryFilters = useMemo(
     () => ({
@@ -178,11 +144,13 @@ export default function Recipes() {
   const normalizedSearch = debouncedSearch.toLowerCase();
 
   useEffect(() => {
+    let active = true;
     const fetchRecipesData = async () => {
-      setLoading(true);
+      setRecipesLoading(true);
       try {
         if (isLoggedIn) {
           const availabilityData = await getRecipesWithFridgeAvailability(queryFilters);
+          if (!active) return;
           const nameFilteredAvailabilityData = normalizedSearch
             ? availabilityData.filter((item) =>
                 item.recipe.title.toLowerCase().includes(normalizedSearch)
@@ -193,7 +161,7 @@ export default function Recipes() {
             nameFilteredAvailabilityData,
             RECIPES_RANKING_MODE
           );
-          setRecipes(rankedAvailabilityData.map((item) => item.recipe));
+          setRecipes(uniqueRecipes(rankedAvailabilityData.map((item) => item.recipe)));
           const nextAvailabilityMap: Record<number, RecipeAvailabilitySummary> = {};
           rankedAvailabilityData.forEach((item) => {
             nextAvailabilityMap[item.recipe.id] = item;
@@ -201,22 +169,24 @@ export default function Recipes() {
           setAvailabilityByRecipeId(nextAvailabilityMap);
         } else {
           const recipesData = await getRecipes(queryFilters);
+          if (!active) return;
           const nameFilteredRecipes = normalizedSearch
             ? recipesData.filter((recipe) =>
                 recipe.title.toLowerCase().includes(normalizedSearch)
               )
             : recipesData;
 
-          setRecipes(nameFilteredRecipes);
+          setRecipes(uniqueRecipes(nameFilteredRecipes));
           setAvailabilityByRecipeId({});
         }
       } catch (error) {
-        console.error("Error fetching data:", error);
+        if (active) console.error("Error fetching data:", error);
       } finally {
-        setLoading(false);
+        if (active) setRecipesLoading(false);
       }
     };
     fetchRecipesData();
+    return () => { active = false; };
   }, [queryFilters, isLoggedIn, normalizedSearch]);
 
   const handleFilterChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
@@ -287,7 +257,7 @@ export default function Recipes() {
               ? "Using your saved fridge ingredients for filtering."
               : "Using local fridge ingredients from this browser."}
           </p>
-          {!isLoggedIn && fridgeIngredientNames.length === 0 && (
+          {!isLoggedIn && fridgeSelections.length === 0 && (
             <p className="text-xs text-amber-700">
               No local fridge items found yet. Add ingredients on the home page to use this filter.
             </p>
@@ -377,7 +347,7 @@ export default function Recipes() {
       <div className="flex flex-wrap gap-2 mb-2">
         {applyFridgeIngredients && (
           <span className="bg-amber-100 text-amber-800 px-2 py-1 rounded-sm flex items-center">
-            Fridge Applied ({fridgeIngredientNames.length})
+            Fridge Applied ({fridgeSelections.length})
           </span>
         )}
         {debouncedSearch && (
@@ -418,7 +388,7 @@ export default function Recipes() {
 
       {/* Recipe list */}
       <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
-        {loading ? (
+        {catalogLoading || recipesLoading ? (
           <div className="col-span-full text-center py-10">
             <p className="text-lg text-gray-500">Loading recipes...</p>
           </div>

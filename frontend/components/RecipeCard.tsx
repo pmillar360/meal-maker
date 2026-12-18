@@ -1,8 +1,8 @@
-import Image from 'next/image';
+import RecipeImage from './RecipeImage';
 import Link from 'next/link';
 import { FiClock, FiUsers } from 'react-icons/fi';
 import { Recipe, RecipeAvailabilitySummary } from '../services/TypeService';
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { FaHeart } from 'react-icons/fa';
 import { addUserFavouriteRecipe, removeUserFavouriteRecipe } from '../services/recipeService';
 import { useAuth } from '../context/AuthContext';
@@ -16,15 +16,15 @@ interface RecipeCardProps {
 }
 
 export default function RecipeCard({ recipe, favouriteRecipeIds = [], availability }: RecipeCardProps) {
+  const initiallyFavourite = Boolean(recipe.isFavourite || favouriteRecipeIds.includes(recipe.id));
+  return <CardContent key={`${recipe.id}-${initiallyFavourite}`} recipe={recipe} availability={availability} initiallyFavourite={initiallyFavourite} />;
+}
+
+function CardContent({ recipe, availability, initiallyFavourite }: RecipeCardProps & { initiallyFavourite: boolean }) {
   const { isLoggedIn } = useAuth();
   const { addToast } = useToast();
-  const [isFavourite, setIsFavourite] = useState(recipe.isFavourite || favouriteRecipeIds.includes(recipe.id));
+  const [isFavourite, setIsFavourite] = useState(initiallyFavourite);
   const [isLoading, setIsLoading] = useState(false);
-
-  useEffect(() => {
-    // Update isFavourite based on the favouriteRecipeIds prop
-    setIsFavourite(favouriteRecipeIds.includes(recipe.id));
-  }, [favouriteRecipeIds, recipe.id]);
 
   const handleFavouriteClick = async (
     e: React.MouseEvent<HTMLButtonElement>,
@@ -58,13 +58,7 @@ export default function RecipeCard({ recipe, favouriteRecipeIds = [], availabili
     <Link href={`/recipes/${recipe.id}`}>
       <div className="card hover:shadow-lg transition-shadow duration-300 cursor-pointer">
         <div className="relative h-40 bg-gray-200">
-          <Image
-            src={recipe.image_url}
-            alt={recipe.title}
-            fill
-            unoptimized
-            className="object-cover"
-          />
+          <RecipeImage src={recipe.image_url} title={recipe.title} />
         </div>
         <div className="p-4">
           <div className='flex justify-between'>
